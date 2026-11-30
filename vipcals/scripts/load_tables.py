@@ -104,6 +104,8 @@ def load_evn_tables(data, load_flags=True):
         chosen = min(v for v in available if v is not None)
     evn_url, antab_path = available[chosen]
 
+    widen_gain_freq(data, antab_path, antab_path)
+
     # Remove any pre-existing tables
     if [1, 'AIPS TY'] in data.tables:
         data.zap_table('TY', 1)
@@ -193,6 +195,60 @@ def get_if_centres(data):
     n_chan = np.round(total_bw / np.abs(ch_width))
     first_chan = ref_freq + if_freq - (ref_pix - 1) * ch_width
     return list((first_chan + (n_chan - 1) / 2 * ch_width) / 1e6)
+
+# FREQ=low,high range of the GAIN lines of an antab file
+GAIN_FREQ = re.compile(r'(FREQ\s*=\s*)([\d.]+)\s*,\s*([\d.]+)', re.I)
+
+def widen_gain_freq(data, path, out_path):
+    """Widen the FREQ range of the gain curves of an antab file to cover whole IFs.
+
+    ANTAB only assigns a gain curve to an IF if the whole IF is inside its FREQ range,
+    and APCAL stops if an antenna has no gain for one of the IFs. If the central
+    frequency of an IF is inside the range of a gain curve, the range is extended to
+    the edges of the IF.
+
+    :param data: visibility data
+    :type data: AIPSUVData
+    :param path: path to the antab file
+    :type path: str
+    :param out_path: path of the edited antab file, can be the same as path
+    :type out_path: str
+    :return: names of the antennas whose range was changed
+    :rtype: list of str
+    """
+    # IF edges in MHz, computed as ANTAB does
+    fq = data.table('FQ', 1)[0]
+    ref_freq = data.header.crval[data.header.ctype.index('FREQ')]
+    if_freq = np.atleast_1d(fq['if_freq'])
+    total_bw = np.abs(np.atleast_1d(fq['total_bandwidth']))
+    sideband = np.atleast_1d(fq['sideband'])
+    edges = []
+    for f, bw, sb in zip(if_freq, total_bw, sideband):
+        edge = (ref_freq + f) / 1e6
+        edges.append((edge - bw/1e6, edge) if sb < 0 else (edge, edge + bw/1e6))
+
+    with open(path) as f:
+        lines = f.read().splitlines()
+
+    changed = []
+    for n, line in enumerate(lines):
+        m = GAIN_FREQ.search(line)
+        if not (line.lstrip().upper().startswith('GAIN') and m):
+            continue
+        low, high = float(m.group(2)), float(m.group(3))
+        new_low, new_high = low, high
+        for lo, hi in edges:
+            if low <= (lo + hi) / 2 <= high:
+                new_low, new_high = min(new_low, lo), max(new_high, hi)
+        if (new_low, new_high) != (low, high):
+            lines[n] = line[:m.start()] \
+                + f'{m.group(1)}{int(np.floor(new_low))},{int(np.ceil(new_high))}' \
+                + line[m.end():]
+            changed.append(line.split()[1])
+
+    with open(out_path, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    return changed
 
 def match_tsys_channels(channels, if_centres, pols):
     """Find the Tsys column of each IF and polarization of the dataset.
@@ -632,6 +688,8 @@ def load_ty_tables(data):
 
     antab.sparm = AIPSList(ignore_ants)
 
+    antab.offset = 0.1
+    
     antab.go()
 
     return(retrieved_urls)    
@@ -1461,7 +1519,11 @@ def load_external_antab(data, filepath):
     antab.inclass = data.klass
     antab.indisk = data.disk
     antab.inseq = data.seq
-    antab.calin = f'{filepath}'
+    antab_path = f'{tmp_dir}/tables_user.antab'
+
+    widen_gain_freq(data, filepath, antab_path)
+    
+    antab.calin = antab_path
     antab.tyver = 1
     antab.gcver = 1
     
@@ -1480,7 +1542,21 @@ def load_external_flags(data, filepath):
     """
     # Copy the file to the tmp directory, AIPS does not accept long file names
     tmp = tmp_dir
-    os.system(f'cp "{filepath}" {tmp}/flags_user.vlba')
+    
+    # UVFLG (31DEC24) fails when an entry with BFREQ/EFREQ comes after an entry
+    # already written to the FG table: reading the FQ table overwrites the buffer
+    # of the open FG table (FGINI error 3). Entries are independent of each other,
+    # so the BFREQ/EFREQ entries are written first.
+    outside_quotes = r"(?=(?:[^']*'[^']*')*[^']*$)"
+    with open(filepath) as f:
+        lines = [re.sub(r"!" + outside_quotes + ".*", "", l) for l in f.read().splitlines()]
+    entries = [e.strip() for e in re.split(r"/" + outside_quotes, '\n'.join(lines))
+               if e.strip()]
+    is_freq = [bool(re.search(r"\b[be]freq\s*=", e, re.I)) for e in entries]
+    ordered = [e for e, fr in zip(entries, is_freq) if fr] \
+              + [e for e, fr in zip(entries, is_freq) if not fr]
+    with open(f'{tmp}/flags_user.vlba', 'w') as f:
+        f.write(''.join(e + ' /\n' for e in ordered))
 
     uvflg = AIPSTask('uvflg')
     uvflg.inname = data.name

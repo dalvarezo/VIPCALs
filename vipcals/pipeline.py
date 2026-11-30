@@ -5,6 +5,10 @@ import pickle
 import shutil
 import numpy as np
 import pandas as pd
+
+import warnings
+warnings.simplefilter('ignore', category=pd.errors.PerformanceWarning)
+
 from datetime import datetime
 from pathlib import Path
 
@@ -634,7 +638,34 @@ def calibrate(filepath_list, filename_list, outpath_list, log_list, target_list,
         stats_df.at[i, 'scan_lengths'] = str(s_lengths)
 
     # Counting visibilities
-    expo.data_split(uvdata, target_list, cl_table=1, flagver=1, flag_frac = flag_edge)
+    # Targets without any valid visibilities in this band (e.g. with "Calibrate all",
+    # sources of the SU table not observed at this frequency) make SPLIT fail.
+    # They are removed from the target list.
+    no_data = expo.data_split(uvdata, target_list, cl_table=1, flagver=1,
+                              flag_frac = flag_edge, skip_empty = True)
+    if len(no_data) > 0:
+        for i, target in enumerate(target_list):
+            if target in no_data:
+                log_list[i].write(f'\n{target} has no valid visibilities in this band, '
+                                  'it will not be calibrated.\n')
+                log_list[i].close()
+        print(f'\nThe following targets have no valid visibilities in this band and will '
+              f'not be calibrated: {no_data}\n')
+
+        keep = [i for i, t in enumerate(target_list) if t not in no_data]
+        if phase_ref != None:
+            phase_ref = [phase_ref[i] for i in keep]
+        log_list = [log_list[i] for i in keep]
+        outpath_list = [outpath_list[i] for i in keep]
+        filename_list = [filename_list[i] for i in keep]
+        target_list = [target_list[i] for i in keep]
+        stats_df = stats_df.iloc[keep].reset_index(drop=True)
+
+        if len(target_list) == 0:
+            print('\nNone of the targets has valid visibilities in this band, '
+                  'the pipeline will stop here.\n')
+            return()
+        
     for i, target in enumerate(target_list):
         cl1 = AIPSUVData(target, 'PLOT', uvdata.disk, 1)
         vis_cl1, vis_ant_cl1 = expo.vis_count_v2(cl1)

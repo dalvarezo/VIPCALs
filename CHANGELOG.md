@@ -1,3 +1,17 @@
+## [0.4.1] - 2026-12-01
+
+### Changed
+- The external flags documentation now explains how frequency ranges (bfreq/efreq) are handled.
+- Pandas PerformanceWarning messages are no longer printed in the console.
+
+### Fixed
+- Fixed bug where external flag files with frequency ranges (bfreq/efreq) after other entries made UVFLG fail,.
+- Fixed APCAL crash when the frequency range of a gain curve in an antab file did not cover a whole IF. 
+- Fixed bug where system temperatures measured a few seconds before the first visibility of a scan were discarded for VLBA datasets, which could flag all the data of a source.
+- Fixed crash in the first SPLIT when using the "Calibrate all" option.
+- Fixed crash in the target fringe fit when calibrating more than 30 sources.
+- Fixed crash in the solution interval search when a target scan had no valid data.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

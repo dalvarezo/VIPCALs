@@ -263,20 +263,20 @@ Each entry ends with ``/`` and anything after ``!`` is a comment. For example:
 
 .. code-block:: text
 
+   ! Flag a frequency range with RFI, in MHz
+   bfreq=2290 efreq=2300 reason='RFI' /
    ! Flag BR and HN for the whole observation
-   opcode='FLAG'
    ant_name='BR' reason='BAD RECEIVER' /
    ant_name='HN' reason='BAD RECEIVER' /
    ! Flag KP between 09:00 and 09:30 on day 73 of the year
    ant_name='KP' timerang=73,9,0,0,73,9,30,0 reason='SNOW' /
-   ! Flag a frequency range with RFI, in MHz
-   bfreq=2290 efreq=2300 reason='RFI' /
 
 Some details to take into account:
 
 - **Antennas**: use ``ant_name`` rather than ``antennas``. Antenna numbers can differ between files and after concatenating several files, while names do not.
 - **Times**: when an entry uses ``ant_name``, the day in ``timerang`` is the **day of the year** of the observation (e.g. 73 for 13 March), not the day number relative to the start of the observation. An entry without ``timerang`` applies to the whole observation.
 - **Channels**: ``bchan``/``echan`` refer to the channels of the original data, since the flags are applied before the frequency average.
+- **Frequency ranges**: entries with ``bfreq``/``efreq`` are moved to the top of the file before running UVFLG, since UVFLG fails when they come after other entries.
 
 .. warning::
    **IF numbers refer to the frequency band as loaded in AIPS, not to the original file.**

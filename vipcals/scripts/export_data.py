@@ -178,7 +178,7 @@ def table_export(path_list, data, target_list, filename_list):
 
 
 def data_split(data, target_list, cl_table = 1, bpass = False, flagver = 0, \
-               keep = False, flag_edge = True, flag_frac = 0):
+               keep = False, flag_edge = True, flag_frac = 0, skip_empty = False):
     """Split source data applying different CL tables and/or the BP table.
 
     Uses the SPLIT task in AIPS to apply the calibration tables to each source and 
@@ -206,8 +206,13 @@ def data_split(data, target_list, cl_table = 1, bpass = False, flagver = 0, \
     :param flag_frac: number of edge channels to flag, either a percentage (if < 1) \
                       or an integer number of channels (if >= 1); defaults to 0.1
     :type flag_frac: float, optional
+    :param skip_empty: if SPLIT finds no valid visibilities of a target, skip it instead
+        of raising an error; defaults to False
+    :type skip_empty: bool, optional
+    :return: targets that were skipped because they had no valid visibilities
+    :rtype: list of str
     """
-
+    no_data = []
     for i, target in enumerate(target_list):
         # Remove the split file if it already exists
         if keep == False:
@@ -244,7 +249,18 @@ def data_split(data, target_list, cl_table = 1, bpass = False, flagver = 0, \
         data_split.aparm[1] = 0  #Don't average frequency in IFs, multi-channel out
         data_split.aparm[5] = 0  # Pass ONLY xc
 
-        data_split.go()
+        try:
+            data_split.go()
+        except RuntimeError:
+            if not skip_empty:
+                raise
+            # SPLIT fails when there are no valid visibilities of the target
+            out = AIPSUVData(target, data_split.outclass, data.disk, cl_table)
+            if out.exists() == True:
+                out.zap()
+            no_data.append(target)
+
+    return no_data
 
 def vis_count(data):
     """Fast count of unflagged visibilities using NumPy vectorization.

@@ -208,28 +208,40 @@ def fringe_clcal(data, refant, target_list, target_scans, max_ver):
     # Longest solution interval among the targets, in minutes
     max_solint = max(float(t.solint) for t in target_list)
 
-    
-    clcal = AIPSTask('clcal')
-    clcal.inname = data.name
-    clcal.inclass = data.klass
-    clcal.indisk = data.disk
-    clcal.inseq = data.seq
-    clcal.refant = refant
-    clcal.sources = AIPSList([t.name for t in target_list])
-    
-    clcal.opcode = 'CALP'
-    clcal.interpol = 'SELF'
-    # Maximum interpolation time range. Every point of a scan is within one solution
-    # interval of a solution from the same scan, so solutions are never taken from
-    # other scans further away
-    clcal.cutoff = max_solint
+    # SOURCES takes at most 30 names. With more targets (e.g. Calibrate all) CLCAL
+    # runs on groups of 30: the first one creates CL#9 from CL#8, the next ones
+    # update CL#9 through CL#10, as in fringe_phaseref_clcal
+    names = [t.name for t in target_list]
+    for n in range(0, len(names), 30):
+        first = (n == 0)
 
-    clcal.snver = 6
-    clcal.invers = max_ver
-    clcal.gainver = 8
-    clcal.gainuse = 9
+        clcal = AIPSTask('clcal')
+        clcal.inname = data.name
+        clcal.inclass = data.klass
+        clcal.indisk = data.disk
+        clcal.inseq = data.seq
+        clcal.refant = refant
+        clcal.sources = AIPSList(names[n:n + 30])
 
-    clcal.go()
+        clcal.opcode = 'CALP'
+        clcal.interpol = 'SELF'
+        # Maximum interpolation time range. Every point of a scan is within one solution
+        # interval of a solution from the same scan, so solutions are never taken from
+        # other scans further away
+        clcal.cutoff = max_solint
+
+        clcal.snver = 6
+        clcal.invers = max_ver
+        clcal.gainver = 8 if first else 9
+        clcal.gainuse = 9 if first else 10
+
+        clcal.go()
+
+        if not first:
+            # Copy CL10 back into CL9
+            data.zap_table('CL', 9)
+            tacop(data, 'CL', 10, 9)
+            data.zap_table('CL', 10)
 
 def fringe_phaseref_clcal(data, refant, target_list, version):
     """Apply phase reference SN solution table from FRING to a new CL table

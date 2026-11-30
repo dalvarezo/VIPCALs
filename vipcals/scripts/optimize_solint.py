@@ -143,9 +143,15 @@ def optimize_solint_mm(data, target, target_scans, refant, min_solint = 1.0,
             final_time = ddhhmmss(scan_time + scan_time_interval/1.8)
             timerang = [None] + init_time.tolist() + final_time.tolist()
 
-            # Perform an SNR fringe fit
-            snr_fring_optimiz(data, refant, float(solint), timerang, \
-                              AIPSList(target), 6)
+            # Perform an SNR fringe fit. Skip scans without valid data, e.g. when
+            # all their antennas have been flagged (FRING dies with NO DATA FOUND)
+            try:
+                snr_fring_optimiz(data, refant, float(solint), timerang, \
+                                  AIPSList(target), 6)
+            except RuntimeError:
+                if [6, 'AIPS SN'] in data.tables:
+                    data.zap_table('SN', 6)
+                continue
                 
             snr_table = data.table('SN', 6)
             # Save the SNR of the scan
@@ -170,8 +176,10 @@ def optimize_solint_mm(data, target, target_scans, refant, min_solint = 1.0,
         with warnings.catch_warnings():
             warnings.filterwarnings('ignore', category=RuntimeWarning, message='All-NaN slice encountered')
             for key in snr_dict.keys():
-                snr_values.append(np.nanmedian(snr_dict[key]))
-                solint_dict[solint][key] = np.nanmedian(snr_dict[key])
+                # Antennas without solutions (e.g. only present in skipped scans) get NaN
+                median_snr = np.nanmedian(snr_dict[key]) if len(snr_dict[key]) > 0 else np.nan
+                snr_values.append(median_snr)
+                solint_dict[solint][key] = median_snr
 
         # Check if they are all over 5, if so, get that solution interval
         if all([x > 5 for x in snr_values if np.isnan(x) == False]) == True:
